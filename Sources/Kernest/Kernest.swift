@@ -11,6 +11,8 @@ enum Destination: Hashable {
 final class Workspace {
     var sessions: [Session] = []
     var selection: Destination? = .new
+    var editing: Session?
+    var editShares = false
     var busy = false
     var error: String?
     var current: Session? { sessions.first { .machine($0.machine.id) == selection } }
@@ -27,8 +29,12 @@ final class Workspace {
 
     func refreshLibrary() {
         guard let items = try? Library().load() else { return }
-        for machine in items.machines where !sessions.contains(where: { $0.machine.id == machine.id }) {
-            sessions.append(Session(machine))
+        for machine in items.machines {
+            if let session = sessions.first(where: { $0.machine.id == machine.id }) {
+                if session.machine != machine { session.machine = machine }
+            } else {
+                sessions.append(Session(machine))
+            }
         }
     }
 
@@ -101,6 +107,14 @@ struct MainView: View {
                     }
                     ForEach(workspace.sessions) { session in
                         SidebarRow(session: session).tag(Destination.machine(session.machine.id))
+                            .contextMenu {
+                                Button("Edit Settings…", systemImage: "slider.horizontal.3") {
+                                    workspace.editing = session
+                                }
+                                Button("Show in Finder", systemImage: "folder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([Library().directory(session.machine)])
+                                }
+                            }
                     }
                 }
             }
@@ -128,6 +142,9 @@ struct MainView: View {
         .alert("Machine library", isPresented: .presenting($workspace.error)) {
             Button("OK") {}
         } message: { Text(workspace.error ?? "") }
+        .sheet(item: $workspace.editing, onDismiss: { workspace.editShares = false }) { session in
+            Editor(workspace: workspace, source: session.machine.source, existing: session, showShares: workspace.editShares)
+        }
         .background(CloseGuard(active: workspace.active))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
             fullScreen = true
@@ -148,6 +165,7 @@ struct MainView: View {
         }
         .task {
             while !Task.isCancelled {
+                if !workspace.busy { workspace.refreshLibrary() }
                 for session in workspace.sessions { session.refresh() }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -175,14 +193,15 @@ struct SidebarRow: View {
     let session: Session
     var body: some View {
         HStack(spacing: 9) {
-            Badge(source: session.machine.source, size: 29)
+            Badge(source: session.machine.source, size: 34)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.machine.name).lineLimit(1)
+                Text(session.machine.name).fontWeight(.medium).lineLimit(1)
                 HStack(spacing: 5) {
                     Circle().fill(session.phase == .paused ? Color.orange : (session.active || session.remote != nil) ? .green : .secondary)
                         .frame(width: 6, height: 6)
                     Text(session.remote.map { $0.headless ? "Headless" : $0.phase } ?? session.phase.rawValue).font(.caption)
-                }.opacity(0.8)
+                    Text("· \(session.machine.memory) GiB").font(.caption)
+                }.opacity(0.85)
             }
         }.padding(.vertical, 4)
     }
@@ -200,31 +219,30 @@ struct Welcome: View {
     @State private var source: Source?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .leading) {
-                Landscape()
-                VStack(alignment: .leading, spacing: 14) {
-                    Image(systemName: "square.3.layers.3d")
-                        .font(.system(size: 33, weight: .semibold)).foregroundStyle(Color(rgb: 0x8cf6e4))
-                    Text("Create a virtual\nmachine").font(.system(size: 34, weight: .bold, design: .rounded))
-                }.foregroundStyle(.white).padding(.leading, 34)
-            }
-            .frame(height: 228)
-            .clipShape(RoundedRectangle(cornerRadius: 19))
-            Text("Choose an operating system").font(.title3.bold()).padding(.top, 28).padding(.bottom, 14)
-            HStack(spacing: 14) {
-                ForEach(Source.allCases) { item in
-                    Button { source = item } label: { Choice(source: item) }
-                        .buttonStyle(.plain)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                ZStack(alignment: .leading) {
+                    Landscape()
+                    VStack(alignment: .leading, spacing: 16) {
+                        Label("Kernest", systemImage: "square.3.layers.3d")
+                            .font(.headline).foregroundStyle(Color(rgb: 0x98f2dc))
+                        Text("New virtual machine")
+                            .font(.system(size: 31, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white).frame(maxWidth: 300, alignment: .leading)
+                    }.padding(28)
+                }.frame(height: 185).clipShape(RoundedRectangle(cornerRadius: 19))
+                HStack {
+                    Text("Choose an image").font(.title3.bold())
+                    Spacer()
+                    Label("Apple silicon · ARM64", systemImage: "cpu").foregroundStyle(.secondary).font(.callout)
                 }
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                Text("Apple Virtualization · ARM64 guests")
-            }.font(.callout).foregroundStyle(.secondary).padding(.top, 18)
+                VStack(spacing: 10) {
+                    ForEach(Source.allCases) { item in
+                        Button { source = item } label: { Choice(source: item) }.buttonStyle(.plain)
+                    }
+                }
+            }.padding(28).frame(maxWidth: 960)
         }
-        .padding(.horizontal, 28).padding(.vertical, 18)
-        .frame(maxWidth: 970)
         .sheet(item: $source) { item in
             Editor(workspace: workspace, source: item)
         }
@@ -235,21 +253,17 @@ private struct Choice: View {
     let source: Source
     @State private var hover = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Badge(source: source)
-            Text(source.rawValue).font(.title3.weight(.semibold))
-            Text(source.detail).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 2)
-            HStack {
-                Text(source.action)
-                Spacer()
-                Image(systemName: "arrow.right")
-            }.font(.callout.weight(.semibold)).foregroundStyle(Color.accentColor)
-        }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).frame(height: 200)
-        .background(.background, in: RoundedRectangle(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(hover ? Color.accentColor : Color.secondary.opacity(0.22)))
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        HStack(spacing: 14) {
+            Badge(source: source, size: 46)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(source.rawValue).font(.headline)
+                Text(source.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Text(source.action).font(.callout.weight(.medium)).foregroundStyle(Color.accentColor)
+            Image(systemName: "chevron.right").font(.callout.bold()).foregroundStyle(.tertiary)
+        }.padding(17).panel()
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hover ? Color.accentColor : .clear))
+        .contentShape(Rectangle()).onHover { hover = $0 }
     }
 }

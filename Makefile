@@ -7,7 +7,8 @@ export SWIFTPM_MODULECACHE_OVERRIDE := $(CLANG_MODULE_CACHE_PATH)
 app: cli
 	swift build -c release --product Kernest
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp .build/release/Kernest $(APP)/Contents/MacOS/
+	cp .build/release/Kernest .build/Kernest-new
+	mv -f .build/Kernest-new $(APP)/Contents/MacOS/Kernest
 	cp Resources/Info.plist $(APP)/Contents/
 	swift Scripts/Icon.swift
 	iconutil -c icns .build/Kernest.iconset -o $(APP)/Contents/Resources/Kernest.icns

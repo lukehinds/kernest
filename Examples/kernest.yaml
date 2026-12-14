@@ -1,0 +1,10 @@
+name: dev
+image: alpine
+cpus: 2
+memory: 2GiB
+disk: 12GiB
+network: nat
+shares:
+  - path: .
+    name: examples
+    readOnly: true

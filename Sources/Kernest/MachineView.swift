@@ -6,11 +6,11 @@ struct MachineView: View {
     let workspace: Workspace
     let immersive: Bool
     @State private var showExit = true
-    @State private var settings = false
     @State private var trash = false
     @State private var force = false
 
     var machine: Machine { session.machine }
+    private var live: Machine { session.bootSettings ?? machine }
 
     var body: some View {
         Group {
@@ -42,17 +42,29 @@ struct MachineView: View {
                     }
                     if !immersive {
                         HStack {
+                            Circle().fill(session.phase == .paused ? Color.orange : .green).frame(width: 7, height: 7)
                             Text(session.shutdownRequested ? "Shutdown requested" : session.phase.rawValue)
                             Spacer()
-                            if machine.source == .alpine { Text("Live ISO · Log in as root · Run setup-alpine to install") }
-                            else { Text("\(machine.guest.rawValue) · \(machine.cpus) cores · \(machine.memory) GiB RAM") }
-                        }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 9)
+                            if live != machine {
+                                Label("Changes saved for next boot", systemImage: "clock")
+                            } else if live.source == .alpine {
+                                Text("Live ISO · Log in as root · Run setup-alpine to install")
+                            } else {
+                                Label("\(live.cpus) cores", systemImage: "cpu")
+                                Label("\(live.memory) GiB", systemImage: "memorychip")
+                            }
+                            Divider().frame(height: 14)
+                            Button("Settings", systemImage: "slider.horizontal.3") { workspace.editing = session }
+                                .buttonStyle(.borderless)
+                        }.font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
                     }
                 }
             } else { overview }
         }
         .toolbar(immersive ? .hidden : .automatic, for: .windowToolbar)
         .toolbar {
+            Button("Edit Settings", systemImage: "slider.horizontal.3") { workspace.editing = session }
+                .help("Edit Settings").keyboardShortcut("e", modifiers: .command)
             if session.active {
                 Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
                     NSApp.keyWindow?.toggleFullScreen(nil)
@@ -68,7 +80,6 @@ struct MachineView: View {
                 } label: { Label("Power", systemImage: "power") }
                 .disabled(![.running, .paused].contains(session.phase))
             } else if session.remote == nil {
-                Button("Settings", systemImage: "slider.horizontal.3") { settings = true }
                 Menu {
                     Button("Show in Finder", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([Library().directory(machine)])
@@ -77,9 +88,6 @@ struct MachineView: View {
                     Button("Move to Trash…", systemImage: "trash", role: .destructive) { trash = true }
                 } label: { Label("More", systemImage: "ellipsis.circle") }
             }
-        }
-        .sheet(isPresented: $settings) {
-            Editor(workspace: workspace, source: machine.source, existing: session)
         }
         .alert("Force stop \(machine.name)?", isPresented: $force) {
             Button("Cancel", role: .cancel) {}
@@ -103,70 +111,18 @@ struct MachineView: View {
     }
 
     var overview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                ZStack(alignment: .leading) {
-                    Landscape()
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("\(machine.guest.rawValue) · \(session.remote?.phase ?? "Stopped")").foregroundStyle(.white.opacity(0.85))
-                        Text(machine.name).font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white).lineLimit(2)
-                        if let remote = session.remote {
-                            Text(remote.headless ? "Headless session" : "Open in another window").foregroundStyle(.white)
-                            HStack {
-                                Button("Shut Down") { requestRemoteStop(force: false) }
-                                    .disabled(remote.phase != "Running")
-                                Button("Force Stop…") { force = true }
-                            }.buttonStyle(.borderedProminent)
-                        } else {
-                            Button("Start", systemImage: "play.fill") { session.start() }
-                                .buttonStyle(.borderedProminent).controlSize(.large)
-                        }
-                    }.frame(maxWidth: 300, alignment: .leading).padding(32)
-                }.frame(height: 230).clipShape(RoundedRectangle(cornerRadius: 18))
-                HStack {
-                    Text("Configuration").font(.title3.bold())
-                    Spacer()
-                    if session.remote == nil { Button("Edit…") { settings = true } }
-                }
-                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 14) {
-                    GridRow {
-                        Label("\(machine.cpus) CPU cores", systemImage: "cpu")
-                        Label("\(machine.memory) GiB RAM", systemImage: "memorychip")
-                        Label("\(machine.disk) GiB disk", systemImage: "internaldrive")
-                        Label(machine.network ? "Shared NAT" : "Offline", systemImage: "network")
-                    }
-                }
-                if !machine.sharedFolders.isEmpty {
-                    Divider()
-                    Label("Shared volumes", systemImage: "folder").font(.headline)
-                    ForEach(machine.sharedFolders) { folder in
-                        HStack {
-                            Text(folder.name).help(folder.url.path)
-                            Spacer()
-                            Text(folder.readOnly ? "Read only" : "Read & write").foregroundStyle(.secondary)
-                        }
-                    }
-                    MountHint(guest: machine.guest).foregroundStyle(.secondary)
-                }
-                if let iso = machine.iso, session.remote == nil {
-                    Divider()
-                    HStack {
-                        Label(iso.lastPathComponent, systemImage: "opticaldisc").lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button("Eject ISO", systemImage: "eject") {
-                            var updated = machine
-                            updated.iso = nil
-                            do {
-                                try Library().save(updated)
-                                session.machine = updated
-                            } catch { session.error = error.localizedDescription }
-                        }
-                    }
-                    Text("After installing Linux, eject the ISO before starting from the virtual disk.")
-                        .foregroundStyle(.secondary)
-                }
-            }.padding(30).frame(maxWidth: 970)
-        }
+        Overview(machine: machine, remote: session.remote, edit: { workspace.editing = session },
+                 manage: { workspace.editShares = true; workspace.editing = session },
+                 start: { session.start() }, shutdown: { requestRemoteStop(force: false) },
+                 force: { force = true }, eject: eject)
+    }
+
+    private func eject() {
+        var updated = machine
+        updated.iso = nil
+        do {
+            try Library().update(updated, replacing: machine)
+            session.machine = updated
+        } catch { session.error = error.localizedDescription }
     }
 }

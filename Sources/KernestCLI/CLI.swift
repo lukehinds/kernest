@@ -5,9 +5,16 @@ import VMCore
     static let commands = [
         ("list", "List virtual machines"),
         ("status [name|uuid]", "Show one or all VM states"),
-        ("start <name|uuid>", "Start a headless VM"),
+        ("info <name|uuid>", "Show saved settings"),
+        ("create <name> [options]", "Create a Linux VM"),
+        ("edit <name|uuid> [options]", "Change saved settings"),
+        ("start <name|uuid> [options]", "Start a headless VM"),
         ("stop [--force] <name|uuid>", "Shut down a VM"),
-        ("import <name> <disk>", "Copy a raw ARM64 Linux disk"),
+        ("import <name> <disk> [options]", "Copy a raw ARM64 Linux disk"),
+        ("init [file]", "Write kernest.yaml"),
+        ("validate [file]", "Check a project"),
+        ("up [file]", "Provision and start a VM"),
+        ("halt [file] [--force]", "Stop a project VM"),
         ("help [command]", "Show command help")
     ]
 
@@ -24,7 +31,15 @@ import VMCore
             throw VMError("Unknown command '\(command)'. Try 'kernest help'.")
         }
         if usageOnly { return "Try 'kernest \(usage)'." }
-        let option = command == "stop" ? "\n\n  --force   Cut power immediately (risk of data loss)" : ""
+        var option = ""
+        if ["create", "start", "import", "edit"].contains(command) {
+            option = "\n\n  --cpus N  --memory GiB  --disk GiB  --network nat|off"
+            if command == "create" { option += "\n  --iso <path>  (default: Alpine)" }
+            if command == "edit" { option += "\n  --name <name>  --iso <path>  --eject" }
+            if command == "start" { option += "\n  Resource changes persist." }
+        } else if command == "stop" || command == "halt" {
+            option = "\n\n  --force   Cut power immediately (risk of data loss)"
+        }
         return "\(summary)\n\n  kernest \(usage)\(option)"
     }
 
@@ -55,11 +70,11 @@ import VMCore
                 print("UUID\tSTATE\tOWNER\tOS\tNAME")
                 for machine in result.machines { try show(machine) }
             case ("status", 2): try show(library.resolve(args[1]))
-            case ("import", 3):
-                let disk = URL(fileURLWithPath: args[2]).standardizedFileURL
-                let machine = try await library.importLinux(name: args[1], disk: disk)
-                print("Imported \(machine.name) (\(machine.id))")
-            case ("start", 2): try start(library.resolve(args[1]))
+            case ("info", 2): try info(library.resolve(args[1]))
+            case ("create", _), ("import", _), ("edit", _), ("start", _):
+                try await configure(command, args.dropFirst())
+            case ("init", _), ("validate", _), ("up", _), ("halt", _):
+                try await project(command, args.dropFirst())
             case ("_worker", 2): try await run(library.resolve(args[1]))
             case ("stop", 2) where args[1] != "--force": try await stop(library.resolve(args[1]), force: false)
             case ("stop", 3) where args[1] == "--force" || args[2] == "--force":

@@ -1,0 +1,9 @@
+name: build-server
+image: ./server.raw
+cpus: 4
+memory: 4GiB
+disk: 32GiB
+network: nat
+provision: |
+  mkdir -p /opt/build
+  uname -m > /opt/build/architecture

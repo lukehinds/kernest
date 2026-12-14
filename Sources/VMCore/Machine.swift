@@ -28,6 +28,9 @@ public struct Machine: Identifiable, Codable, Equatable {
     var identity: Data
     var hardware: Data?
     var shares: [SharedFolder]?
+    package var project: URL?
+    package var sourceImage: String?
+    package var seedDigest: String?
     public internal(set) var minimumCPU = 1
     public internal(set) var minimumMemory = 1
 
@@ -56,7 +59,7 @@ public struct Machine: Identifiable, Codable, Equatable {
             throw VMError("Choose at least \(minimumCPU) CPU cores and \(minimumMemory) GiB of memory within this Mac’s limits.")
         }
         try checkShares()
-        guard guest.diskRange.contains(disk) else { throw VMError("Invalid virtual disk size.") }
+        guard guest.diskRange.contains(disk) else { throw VMError("Disk must be between \(guest.diskRange.lowerBound) and \(guest.diskRange.upperBound) GiB.") }
         if let iso {
             guard guest == .linux, iso.isFileURL, iso.pathExtension.lowercased() == "iso",
                   FileManager.default.isReadableFile(atPath: iso.path) else {
@@ -72,10 +75,18 @@ public struct Machine: Identifiable, Codable, Equatable {
 
 public struct Library {
     public let root: URL
+    package let mediaFolder: URL
     private let files = FileManager.default
 
-    public init(root: URL = URL.applicationSupportDirectory.appending(path: "Kernest/Machines")) {
+    public init() {
+        let base = URL.applicationSupportDirectory.appending(path: "Kernest")
+        root = base.appending(path: "Machines")
+        mediaFolder = base.appending(path: "Media")
+    }
+
+    public init(root: URL) {
         self.root = root
+        mediaFolder = root.appending(path: "Media")
     }
 
     public func directory(_ machine: Machine) -> URL {
@@ -123,8 +134,7 @@ public struct Library {
         try await provision(draft, restore: restore, rawDisk: nil, installing: installing)
     }
 
-    @MainActor
-    package func importLinux(name: String, disk: URL) async throws -> Machine {
+    package static func rawCapacity(_ disk: URL) throws -> Int {
         let values = try disk.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
         guard ["img", "raw"].contains(disk.pathExtension.lowercased()), values.isRegularFile == true,
               values.isSymbolicLink != true, let size = values.fileSize, size > 0, size % 512 == 0 else {
@@ -137,13 +147,27 @@ public struct Library {
               !header.starts(with: [0x51, 0x46, 0x49, 0xfb]) else {
             throw VMError("Expected a partitioned ARM64 UEFI disk, not a filesystem or container image.")
         }
-        var machine = Machine(.linux, name: name)
-        machine.disk = Int((UInt64(size) + gib - 1) / gib)
-        return try await provision(machine, restore: nil, rawDisk: disk) { _ in }
+        return Int((UInt64(size) + gib - 1) / gib)
     }
 
     @MainActor
-    private func provision(_ draft: Machine, restore: URL?, rawDisk: URL?,
+    package func importLinux(name: String, disk: URL) async throws -> Machine {
+        var machine = Machine(.linux, name: name)
+        machine.disk = try Self.rawCapacity(disk)
+        return try await importLinux(machine, disk: disk)
+    }
+
+    @MainActor
+    package func importLinux(_ machine: Machine, disk: URL, seed: URL? = nil) async throws -> Machine {
+        let minimum = try Self.rawCapacity(disk)
+        guard machine.guest == .linux, machine.disk >= minimum else {
+            throw VMError("Disk must be at least \(minimum) GiB for this image.")
+        }
+        return try await provision(machine, restore: nil, rawDisk: disk, seed: seed) { _ in }
+    }
+
+    @MainActor
+    private func provision(_ draft: Machine, restore: URL?, rawDisk: URL?, seed: URL? = nil,
                            installing: (Progress) -> Void) async throws -> Machine {
         guard VZVirtualMachine.isSupported else { throw VMError("Virtualization is unavailable on this host.") }
         var machine = draft
@@ -177,6 +201,14 @@ public struct Library {
         if let rawDisk {
             try files.copyItem(at: rawDisk, to: disk)
             try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: disk.path)
+            if machine.disk > (try Self.rawCapacity(rawDisk)) {
+                try growDisk(disk, to: machine.disk)
+            }
+            if let seed {
+                let target = folder.appending(path: "Seed.iso")
+                try files.copyItem(at: seed, to: target)
+                try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+            }
         } else {
             try Data().write(to: disk, options: .withoutOverwriting)
             let handle = try FileHandle(forWritingTo: disk)

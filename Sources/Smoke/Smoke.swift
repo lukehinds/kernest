@@ -24,7 +24,7 @@ import VMCore
               try cli(["stop", "--force"], expectSuccess: false).contains("kernest stop") else {
             throw VMError("Unexpected CLI help")
         }
-        _ = try cli(["start", machine.name])
+        _ = try cli(["start", machine.name, "--cpus", "2", "--memory", "2GiB"])
         defer {
             if (try? library.runtime(machine)) != nil { _ = try? cli(["stop", "--force", id]) }
         }
@@ -33,6 +33,14 @@ import VMCore
         _ = try cli(["start", id], expectSuccess: false)
         _ = try cli(["stop", "--force", id])
         guard try cli(["list"]).contains("Stopped") else { throw VMError("Headless VM still running") }
+        if let iso = machine.iso {
+            _ = try cli(["create", "ISO test", "--iso", iso.path, "--cpu", "2", "--memory", "2", "--disk", "6"])
+            _ = try cli(["edit", "ISO test", "--eject", "--name", "Installed"])
+            let installed = try library.resolve("Installed")
+            guard installed.iso == nil, installed.cpus == 2, installed.memory == 2, installed.disk == 6 else {
+                throw VMError("ISO creation or editing failed")
+            }
+        }
         if alpine {
             _ = try cli(["start", id])
             try await Task.sleep(for: .seconds(12))
@@ -59,12 +67,43 @@ import VMCore
         let file = try FileHandle(forWritingTo: fixture)
         try file.truncate(atOffset: 16 * 1024 * 1024)
         try file.close()
-        _ = try cli(["import", "Imported disk", fixture.path])
+        _ = try cli(["import", "Imported disk", fixture.path, "--memory", "2GiB", "--cpus", "2"])
         let imported = try library.resolve("Imported disk")
         let copy = library.directory(imported).appending(path: "Disk.img")
         guard imported.iso == nil, FileManager.default.contentsEqual(atPath: fixture.path, andPath: copy.path) else {
             throw VMError("Imported raw image differs from source")
         }
+        let yaml = library.root.appending(path: "kernest.yaml")
+        try Data("""
+        name: project
+        image: fixture.raw
+        cpus: 2
+        memory: 2GiB
+        disk: 2GiB
+        network: off
+        provision: |
+          echo ready
+        """.utf8).write(to: yaml)
+        _ = try cli(["validate", yaml.path])
+        _ = try cli(["up", yaml.path])
+        let created = try library.resolve("project")
+        defer {
+            if (try? library.runtime(created)) != nil { _ = try? cli(["stop", "--force", created.id.uuidString]) }
+        }
+        _ = try cli(["up", yaml.path])
+        _ = try cli(["edit", "project", "--memory", "3", "--network", "nat"])
+        _ = try cli(["edit", "project", "--disk", "4"], expectSuccess: false)
+        _ = try cli(["halt", yaml.path, "--force"])
+        _ = try cli(["edit", "project", "--disk", "3"])
+        _ = try cli(["edit", "project", "--disk", "2"], expectSuccess: false)
+        let edited = try library.resolve("project")
+        let disk = library.directory(edited).appending(path: "Disk.img")
+        let size = try disk.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard created.id == edited.id, created.memory == 2, edited.memory == 3,
+              !created.network, edited.network, size == Int(3 * gib) else {
+            throw VMError("Project configuration did not persist")
+        }
+        print("Project reuse, next-boot settings and disk growth passed")
     }
 
     // Alpine's ARM EFI menu selects a UART. Point just the disposable test

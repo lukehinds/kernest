@@ -46,6 +46,10 @@ extension Library {
                 let image = try VZDiskImageStorageDeviceAttachment(url: iso, readOnly: true)
                 config.storageDevices.insert(VZUSBMassStorageDeviceConfiguration(attachment: image), at: 0)
             }
+            if machine.seedDigest != nil {
+                let seed = try VZDiskImageStorageDeviceAttachment(url: folder.appending(path: "Seed.iso"), readOnly: true)
+                config.storageDevices.append(VZVirtioBlockDeviceConfiguration(attachment: seed))
+            }
         case .mac:
             guard let data = machine.hardware, let model = VZMacHardwareModel(dataRepresentation: data),
                   model.isSupported, let identifier = VZMacMachineIdentifier(dataRepresentation: machine.identity) else {

@@ -7,6 +7,7 @@ struct Editor: View {
     let workspace: Workspace
     let source: Source
     let existing: Session?
+    @State private var original: Machine?
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Machine
     @State private var media: URL?
@@ -15,12 +16,15 @@ struct Editor: View {
     @State private var progress: Progress?
     @State private var cancelling = false
     @State private var findingImage = false
-    @State private var sharing = false
+    @State private var sharing: Bool
+    @State private var confirmGrowth = false
 
-    init(workspace: Workspace, source: Source, existing: Session? = nil) {
+    init(workspace: Workspace, source: Source, existing: Session? = nil, showShares: Bool = false) {
         self.workspace = workspace
         self.source = source
         self.existing = existing
+        _original = State(initialValue: existing?.machine)
+        _sharing = State(initialValue: showShares)
         var machine = Machine(source.guest, name: source.rawValue)
         if source == .alpine {
             machine.cpus = min(2, Machine.maxCPU)
@@ -32,6 +36,12 @@ struct Editor: View {
     }
 
     var creating: Bool { existing == nil }
+    var running: Bool { existing?.active == true || existing?.remote != nil }
+    var minimumDisk: Int { original?.disk ?? draft.guest.diskRange.lowerBound }
+    var saveLabel: String {
+        if creating { return isMac ? "Install macOS" : "Create & Start" }
+        return running ? "Save for Next Boot" : "Save Changes"
+    }
     var isMac: Bool { source == .mac }
     var downloading: Bool { creating && source == .alpine }
     var freeSpace: Int? {
@@ -46,23 +56,29 @@ struct Editor: View {
                 Badge(source: source)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(creating ? "Set up \(source.rawValue)" : "Machine settings").font(.title2.bold())
-                    Text(isMac ? "Apple silicon · macOS" : "ARM64 · Linux").foregroundStyle(.secondary)
+                    Text(original?.name ?? (isMac ? "Apple silicon · macOS" : "ARM64 · Linux"))
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if running {
+                    Label("Next boot", systemImage: "clock").font(.callout.weight(.medium))
+                        .foregroundStyle(.indigo).padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.indigo.opacity(0.1), in: Capsule())
                 }
             }.padding(20)
-            Divider()
             if task == nil {
                 Picker("Settings", selection: $sharing) {
                     Text("General").tag(false)
                     Text("Shared Volumes (\(draft.sharedFolders.count))").tag(true)
                 }
-                .labelsHidden().pickerStyle(.segmented).padding(.horizontal, 20).padding(.top, 12)
+                .labelsHidden().pickerStyle(.segmented).padding(.horizontal, 20).padding(.bottom, 6)
                 Form {
                     if sharing {
                         SharedFolders(machine: $draft)
                     } else {
                         generalSettings
                     }
-                }.formStyle(.grouped).frame(height: 400)
+                }.formStyle(.grouped).frame(height: 415)
             } else {
                 status.padding(26).frame(width: 500, height: 210)
             }
@@ -77,16 +93,25 @@ struct Editor: View {
                     } else { dismiss() }
                 }.disabled(cancelling).keyboardShortcut(.cancelAction)
                 if task == nil {
-                    Button(creating ? (isMac ? "Install macOS" : "Create & Start") : "Save") { submit() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled((creating && !downloading && media == nil) ||
-                                  draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(saveLabel) {
+                        if !creating && draft.disk > minimumDisk { confirmGrowth = true }
+                        else { submit() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled((creating && !downloading && media == nil) ||
+                              draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.padding(16)
         }
-        .frame(width: 500)
+        .frame(width: 540)
         .interactiveDismissDisabled(task != nil)
-        .alert("Couldn’t complete setup", isPresented: .presenting($error)) {
+        .alert("Grow disk to \(draft.disk) GiB?", isPresented: $confirmGrowth) {
+            Button("Cancel", role: .cancel) {}
+            Button("Grow Disk") { submit() }
+        } message: {
+            Text("This cannot be undone. Expand the partition and file system in the guest to use the extra space.")
+        }
+        .alert("Couldn’t save machine", isPresented: .presenting($error)) {
             Button("OK") {}
         } message: { Text(error ?? "") }
     }
@@ -102,19 +127,18 @@ struct Editor: View {
             }
         }
         Section {
-            Stepper("CPU cores", value: $draft.cpus, in: draft.minimumCPU...max(draft.minimumCPU, Machine.maxCPU))
-                .overlay(alignment: .trailing) { Text("\(draft.cpus)").monospacedDigit().padding(.trailing, 30) }
-            Stepper("Memory", value: $draft.memory, in: draft.minimumMemory...max(draft.minimumMemory, Machine.maxMemory))
-                .overlay(alignment: .trailing) { Text("\(draft.memory) GiB").monospacedDigit().padding(.trailing, 30) }
-            if creating {
-                Stepper("Disk capacity", value: $draft.disk, in: draft.guest.diskRange, step: 4)
-                    .overlay(alignment: .trailing) { Text("\(draft.disk) GiB").monospacedDigit().padding(.trailing, 30) }
-            } else {
-                LabeledContent("Disk capacity", value: "\(draft.disk) GiB")
-            }
+            ResourceControl("CPU cores", icon: "cpu", color: .blue, value: $draft.cpus,
+                            minimum: draft.minimumCPU, maximum: Machine.maxCPU)
+            ResourceControl("Memory", icon: "memorychip", color: .indigo, value: $draft.memory,
+                            minimum: draft.minimumMemory, maximum: Machine.maxMemory, unit: "GiB")
+            ResourceControl("Disk capacity", icon: "internaldrive", color: .orange, value: $draft.disk,
+                            minimum: minimumDisk, maximum: draft.guest.diskRange.upperBound, unit: "GiB")
+                .disabled(running)
             Toggle("Share Mac network (NAT)", isOn: $draft.network)
         } header: { Text("Hardware") } footer: {
-            if let freeSpace {
+            if running {
+                Text("Changes apply after shutdown and start. Stop the machine to grow its disk.")
+            } else if let freeSpace {
                 Text("\(freeSpace) GiB free on this Mac. The disk grows as you use it." +
                      (draft.disk > freeSpace ? " The full capacity exceeds available space." : ""))
                     .foregroundStyle(draft.disk > freeSpace ? Color.orange : .secondary)
@@ -172,11 +196,9 @@ struct Editor: View {
     private func submit() {
         draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.iso = isMac ? nil : media
-        if let existing {
+        if let existing, let original {
             do {
-                guard !existing.active else { throw VMError("Stop this machine before editing it.") }
-                _ = try Library().configuration(draft)
-                try Library().save(draft)
+                try Library().update(draft, replacing: original)
                 existing.machine = draft
                 dismiss()
             } catch { self.error = error.localizedDescription }
@@ -193,7 +215,7 @@ struct Editor: View {
             do {
                 try draft.check()
                 if downloading {
-                    let folder = URL.applicationSupportDirectory.appending(path: "Kernest/Media")
+                    let folder = Library().mediaFolder
                     draft.iso = try await alpineISO(in: folder)
                 }
                 try Task.checkCancellation()
@@ -204,6 +226,42 @@ struct Editor: View {
                 if Task.isCancelled { dismiss() }
                 else { self.error = error.localizedDescription }
             }
+        }
+    }
+}
+
+private struct ResourceControl: View {
+    let title: String
+    let icon: String
+    let color: Color
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let unit: String
+
+    init(_ title: String, icon: String, color: Color, value: Binding<Int>, minimum: Int, maximum: Int, unit: String = "") {
+        self.title = title
+        self.icon = icon
+        self.color = color
+        _value = value
+        range = minimum...max(minimum, maximum)
+        self.unit = unit
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(color).frame(width: 20)
+            Text(title).frame(width: 94, alignment: .leading)
+            if range.lowerBound < range.upperBound {
+                Slider(value: Binding(get: { Double(min(max(value, range.lowerBound), range.upperBound)) },
+                                      set: { value = Int($0.rounded()) }),
+                       in: Double(range.lowerBound)...Double(range.upperBound))
+                    .tint(color).accessibilityLabel(title).frame(maxWidth: .infinity)
+            }
+            TextField(title, value: $value, format: .number.grouping(.never))
+                .labelsHidden().monospacedDigit().multilineTextAlignment(.trailing)
+                .textFieldStyle(.roundedBorder).frame(width: 55)
+            Text(unit).font(.callout).foregroundStyle(.secondary).frame(width: 22)
+            Stepper(title, value: $value, in: range).labelsHidden()
         }
     }
 }

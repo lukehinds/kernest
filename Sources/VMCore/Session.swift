@@ -9,6 +9,7 @@ package final class Session: NSObject, Identifiable, @preconcurrency VZVirtualMa
         case paused = "Paused", resuming = "Resuming", stopping = "Stopping"
     }
     package var machine: Machine
+    package private(set) var bootSettings: Machine?
     package var vm: VZVirtualMachine?
     package var phase = Phase.stopped {
         didSet { try? lease?.publish(phase.rawValue) }
@@ -49,6 +50,7 @@ package final class Session: NSObject, Identifiable, @preconcurrency VZVirtualMa
             lease = lock
             remote = nil
             let vm = VZVirtualMachine(configuration: config)
+            bootSettings = machine
             self.vm = vm
             vm.delegate = self
             phase = .starting
@@ -105,6 +107,8 @@ package final class Session: NSObject, Identifiable, @preconcurrency VZVirtualMa
     private func finish(_ sender: VZVirtualMachine, _ error: Error? = nil) {
         guard sender === vm else { return }
         vm = nil
+        bootSettings = nil
+        if let latest = try? library.stored(machine) { machine = latest }
         lease = nil
         phase = .stopped
         shutdownRequested = false
