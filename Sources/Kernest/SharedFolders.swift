@@ -9,7 +9,7 @@ struct SharedFolders: View {
             ForEach($machine.sharedFolders) { $folder in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Image(systemName: "folder.fill").foregroundStyle(.blue)
+                        Image(systemName: "folder.fill").foregroundStyle(Color.sea)
                         TextField("Guest name", text: $folder.name).labelsHidden()
                         Toggle("Read only", isOn: $folder.readOnly).toggleStyle(.checkbox)
                         Button("Remove", systemImage: "minus.circle") {
@@ -51,9 +51,14 @@ struct MountHint: View {
         if guest == .mac {
             Text("macOS 13 and later mount shared folders automatically in Finder.")
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Run as root in the Linux guest")
-                Text(Machine.linuxMount).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Run as root in the Linux guest").font(.caption).foregroundStyle(Color.detail)
+                    Text(Machine.linuxMount).font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                CopyButton(title: "Copy mount command", value: Machine.linuxMount)
             }
         }
     }

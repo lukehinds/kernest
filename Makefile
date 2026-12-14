@@ -9,6 +9,7 @@ app: cli
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp .build/release/Kernest .build/Kernest-new
 	mv -f .build/Kernest-new $(APP)/Contents/MacOS/Kernest
+	cp -R Resources/Distributions $(APP)/Contents/Resources/
 	cp Resources/Info.plist $(APP)/Contents/
 	swift Scripts/Icon.swift
 	iconutil -c icns .build/Kernest.iconset -o $(APP)/Contents/Resources/Kernest.icns

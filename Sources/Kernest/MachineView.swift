@@ -5,6 +5,7 @@ struct MachineView: View {
     @Bindable var session: Session
     let workspace: Workspace
     let immersive: Bool
+    @State private var showConsole = true
     @State private var showExit = true
     @State private var trash = false
     @State private var force = false
@@ -14,7 +15,7 @@ struct MachineView: View {
 
     var body: some View {
         Group {
-            if let vm = session.vm {
+            if let vm = session.vm, showConsole || immersive {
                 VStack(spacing: 0) {
                     ZStack {
                         Color.black
@@ -42,8 +43,7 @@ struct MachineView: View {
                     }
                     if !immersive {
                         HStack {
-                            Circle().fill(session.phase == .paused ? Color.orange : .green).frame(width: 7, height: 7)
-                            Text(session.shutdownRequested ? "Shutdown requested" : session.phase.rawValue)
+                            StatusLabel(session: session)
                             Spacer()
                             if live != machine {
                                 Label("Changes saved for next boot", systemImage: "clock")
@@ -56,13 +56,20 @@ struct MachineView: View {
                             Divider().frame(height: 14)
                             Button("Settings", systemImage: "slider.horizontal.3") { workspace.editing = session }
                                 .buttonStyle(.borderless)
-                        }.font(.callout).padding(.horizontal, 16).padding(.vertical, 10)
+                        }.font(.callout).padding(.horizontal, 16).padding(.vertical, 10).background(Color.surface)
                     }
                 }
             } else { overview }
         }
+        .onChange(of: session.active) { _, _ in showConsole = true }
         .toolbar(immersive ? .hidden : .automatic, for: .windowToolbar)
         .toolbar {
+            if session.active {
+                Picker("View", selection: $showConsole) {
+                    Text("Overview").tag(false)
+                    Text("Console").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
             Button("Edit Settings", systemImage: "slider.horizontal.3") { workspace.editing = session }
                 .help("Edit Settings").keyboardShortcut("e", modifiers: .command)
             if session.active {
@@ -111,9 +118,9 @@ struct MachineView: View {
     }
 
     var overview: some View {
-        Overview(machine: machine, remote: session.remote, edit: { workspace.editing = session },
+        Overview(session: session, edit: { workspace.editing = session },
                  manage: { workspace.editShares = true; workspace.editing = session },
-                 start: { session.start() }, shutdown: { requestRemoteStop(force: false) },
+                 console: { showConsole = true }, shutdown: { requestRemoteStop(force: false) },
                  force: { force = true }, eject: eject)
     }
 

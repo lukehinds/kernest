@@ -53,7 +53,8 @@ struct Editor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
-                Badge(source: source)
+                if let original { Badge(machine: original) }
+                else { Badge(source: source) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(creating ? "Set up \(source.rawValue)" : "Machine settings").font(.title2.bold())
                     Text(original?.name ?? (isMac ? "Apple silicon · macOS" : "ARM64 · Linux"))
@@ -62,8 +63,8 @@ struct Editor: View {
                 Spacer()
                 if running {
                     Label("Next boot", systemImage: "clock").font(.callout.weight(.medium))
-                        .foregroundStyle(.indigo).padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.indigo.opacity(0.1), in: Capsule())
+                        .foregroundStyle(Color.sea).padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color.sea.opacity(0.1), in: Capsule())
                 }
             }.padding(20)
             if task == nil {
@@ -78,7 +79,7 @@ struct Editor: View {
                     } else {
                         generalSettings
                     }
-                }.formStyle(.grouped).frame(height: 415)
+                }.formStyle(.grouped).scrollContentBackground(.hidden).frame(height: 390)
             } else {
                 status.padding(26).frame(width: 500, height: 210)
             }
@@ -104,6 +105,7 @@ struct Editor: View {
             }.padding(16)
         }
         .frame(width: 540)
+        .background(Color.canvas).tint(.sea)
         .interactiveDismissDisabled(task != nil)
         .alert("Grow disk to \(draft.disk) GiB?", isPresented: $confirmGrowth) {
             Button("Cancel", role: .cancel) {}
@@ -127,11 +129,11 @@ struct Editor: View {
             }
         }
         Section {
-            ResourceControl("CPU cores", icon: "cpu", color: .blue, value: $draft.cpus,
+            ResourceControl("CPU cores", icon: "cpu", value: $draft.cpus,
                             minimum: draft.minimumCPU, maximum: Machine.maxCPU)
-            ResourceControl("Memory", icon: "memorychip", color: .indigo, value: $draft.memory,
+            ResourceControl("Memory", icon: "memorychip", value: $draft.memory,
                             minimum: draft.minimumMemory, maximum: Machine.maxMemory, unit: "GiB")
-            ResourceControl("Disk capacity", icon: "internaldrive", color: .orange, value: $draft.disk,
+            ResourceControl("Disk capacity", icon: "internaldrive", value: $draft.disk,
                             minimum: minimumDisk, maximum: draft.guest.diskRange.upperBound, unit: "GiB")
                 .disabled(running)
             Toggle("Share Mac network (NAT)", isOn: $draft.network)
@@ -233,15 +235,13 @@ struct Editor: View {
 private struct ResourceControl: View {
     let title: String
     let icon: String
-    let color: Color
     @Binding var value: Int
     let range: ClosedRange<Int>
     let unit: String
 
-    init(_ title: String, icon: String, color: Color, value: Binding<Int>, minimum: Int, maximum: Int, unit: String = "") {
+    init(_ title: String, icon: String, value: Binding<Int>, minimum: Int, maximum: Int, unit: String = "") {
         self.title = title
         self.icon = icon
-        self.color = color
         _value = value
         range = minimum...max(minimum, maximum)
         self.unit = unit
@@ -249,13 +249,13 @@ private struct ResourceControl: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(color).frame(width: 20)
+            Image(systemName: icon).foregroundStyle(Color.sea).frame(width: 20)
             Text(title).frame(width: 94, alignment: .leading)
             if range.lowerBound < range.upperBound {
                 Slider(value: Binding(get: { Double(min(max(value, range.lowerBound), range.upperBound)) },
                                       set: { value = Int($0.rounded()) }),
                        in: Double(range.lowerBound)...Double(range.upperBound))
-                    .tint(color).accessibilityLabel(title).frame(maxWidth: .infinity)
+                    .tint(.sea).accessibilityLabel(title).frame(maxWidth: .infinity)
             }
             TextField(title, value: $value, format: .number.grouping(.never))
                 .labelsHidden().monospacedDigit().multilineTextAlignment(.trailing)

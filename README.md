@@ -20,6 +20,10 @@ Select **New Machine** in the sidebar or press ⌘N. You can edit the CPU count,
 - **Linux** accepts a local UEFI-bootable ARM64 or aarch64 ISO. Choose a desktop distribution with VirtIO graphics support for a graphical guest. Install to the virtual disk, shut down, eject the ISO and start again. If you move the installer, use **Edit Settings** to select its new location or eject it.
 - **macOS** accepts a local IPSW. The download link asks Apple for a compatible image and opens the download in your browser. Select the completed file and choose **Install macOS**. Leave enough host disk space for both the download and the installed system. The installer checks Apple's hardware, CPU and memory requirements. After installation the VM starts in Setup Assistant.
 
+Search the sidebar by name or guest OS. The icon uses the installer filename, YAML image or VM name when it recognises a distribution. Kernest bundles [Simple Icons artwork and credits](Resources/Distributions/NOTICE.md).
+
+Use **Overview** and **Console** in the toolbar to switch views while a local VM runs. The CPU and memory bars compare the configured allocations with this Mac’s capacity. Storage shows how much space the disk image occupies on this Mac. Guest file system usage can differ.
+
 The console forwards input to the selected guest. Use the toolbar to pause, resume or request shutdown. Some guests ignore shutdown requests. Shut down inside the guest when possible. **Force Stop** is equivalent to disconnecting power. Stop active machines before quitting the app.
 
 ## Edit a machine

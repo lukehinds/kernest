@@ -100,30 +100,4 @@ enum Source: String, CaseIterable, Identifiable {
         case .mac: "Choose IPSW"
         }
     }
-    var symbol: String {
-        switch self {
-        case .alpine: "mountain.2.fill"
-        case .linux: "terminal.fill"
-        case .mac: "apple.logo"
-        }
-    }
-    var colors: [Color] {
-        switch self {
-        case .alpine: [Color(rgb: 0x35c2cb), Color(rgb: 0x0664b2)]
-        case .linux: [Color(rgb: 0xffb04e), Color(rgb: 0xe95729)]
-        case .mac: [Color(rgb: 0x9992ff), Color(rgb: 0x5142c2)]
-        }
-    }
-}
-
-struct Badge: View {
-    let source: Source
-    var size: CGFloat = 42
-    var body: some View {
-        Image(systemName: source.symbol)
-            .font(.system(size: size * 0.52, weight: .medium))
-            .foregroundStyle(.white).frame(width: size, height: size)
-            .background(LinearGradient(colors: source.colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: size * 0.25))
-    }
 }
